@@ -1,4 +1,4 @@
-"""Export every BookBridge public catalog and its photos into a new fixture directory."""
+"""Export photos from every public BookBridge catalog into a new fixture directory."""
 import argparse
 import json
 from pathlib import Path
@@ -28,19 +28,18 @@ def export(base, output):
     with TemporaryDirectory(dir=output.parent) as temporary:
         root = Path(temporary) / "books"
         root.mkdir()
-        records = []
+        book_count = 0
         photo_count = 0
-        for number, library in enumerate(pages(base, "/public/libraries", "libraries"), 1):
+        for library in pages(base, "/public/libraries", "libraries"):
             path = "/public/libraries/" + quote(library["id"], safe="") + "/books"
             seen = set()
             for book in pages(base, path, "books"):
                 if book["id"] in seen:
                     raise ValueError("Catalog changed during export. Run the export again.")
                 seen.add(book["id"])
-                record = {key: book[key] for key in ("title", "author", "isbn", "shelf", "shelf_position")}
-                record.update(library=number, images=[])
+                book_count += 1
                 prefix = path + "/" + quote(book["id"], safe="") + "/images/"
-                for index, image in enumerate(book["images"], 1):
+                for image in book["images"]:
                     url = image["url"]
                     if not url.startswith(prefix) or not url[len(prefix):].isdecimal():
                         raise ValueError("Unexpected public image URL")
@@ -48,23 +47,23 @@ def export(base, output):
                         data = response.read()
                     if not data.startswith(b"\xff\xd8\xff"):
                         raise ValueError(f"Expected a JPEG from {url}")
-                    relative = f"photos/book-{len(records)+1:05d}/{index}.jpg"
+                    view = image["view"]
+                    if view not in {"front", "spine", "back"}:
+                        raise ValueError(f"Unexpected photo view: {view}")
+                    relative = f"book-{book_count:05d}/{view}.jpg"
                     destination = root / relative
                     destination.parent.mkdir(parents=True, exist_ok=True)
                     destination.write_bytes(data)
-                    record["images"].append({"view": image["view"], "file": relative})
                     photo_count += 1
-                records.append(record)
             if len(seen) != library["books"]:
                 raise ValueError("Public book count changed during export. Run the export again.")
-        (root / "books.json").write_text(json.dumps(records, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         root.rename(output)
-    print(f"Exported {len(records)} books and {photo_count} photos to {output}")
+    print(f"Exported {photo_count} photos from {book_count} catalog books to {output}")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", default="http://127.0.0.1:8503")
-    parser.add_argument("--output", type=Path, default=Path("test-books"))
+    parser.add_argument("--output", type=Path, default=Path("test-photos"))
     args = parser.parse_args()
     export(args.base.rstrip("/"), args.output)
